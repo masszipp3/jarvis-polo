@@ -116,6 +116,7 @@ class Elm327(private val t: ObdTransport) {
         parseSupported(0x00, r)
         if (isSupported(0x20)) parseSupported(0x20, send("0120"))
         if (isSupported(0x40)) parseSupported(0x40, send("0140"))
+        if (supportKnown && 0x60 in supported) parseSupported(0x60, send("0160"))
 
         val p = send("ATDPN").lines().firstOrNull() ?: ""
         protocolCode = if (p.length == 2 && p[0] == 'A') p.substring(1) else p
@@ -136,6 +137,9 @@ class Elm327(private val t: ObdTransport) {
     }
 
     fun isSupported(pid: Int) = !supportKnown || pid in supported
+
+    /** True once we know which PIDs the car reports. */
+    val supportListKnown: Boolean get() = supportKnown
 
     /** Reads one live value, or null if the car doesn't report it. */
     fun query(p: Pid): Double? {

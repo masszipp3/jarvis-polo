@@ -56,7 +56,7 @@ class Jarvis(context: Context, private val listener: Listener) : TextToSpeech.On
     }
 }
 
-enum class VoiceCommand { FULL_SCAN, STATUS, COOLANT, BATTERY, BOOST, RPM, SPEED, FAULTS, CLEAR, TIME, GREETING, HELP, UNKNOWN }
+enum class VoiceCommand { MARK, OIL, FULL_SCAN, STATUS, COOLANT, BATTERY, BOOST, RPM, SPEED, FAULTS, CLEAR, TIME, GREETING, HELP, UNKNOWN }
 
 /** Turns what you said into a command, and builds Jarvis's spoken answers. */
 object VoiceCommands {
@@ -66,6 +66,8 @@ object VoiceCommands {
         fun has(vararg words: String) = words.any { t.contains(it) }
         return when {
             has("clear", "erase", "delete", "reset") && has("code", "fault", "error") -> VoiceCommand.CLEAR
+            has("mark", "oil light", "oil warning", "record") -> VoiceCommand.MARK
+            has("oil temp") -> VoiceCommand.OIL
             has("full scan", "full diagnos", "complete scan", "all module", "modules", "deep scan", "abs", "airbag", "air bag") -> VoiceCommand.FULL_SCAN
             has("fault", "error", "code", "problem", "issue", "diagnos", "scan", "check engine", "warning light") -> VoiceCommand.FAULTS
             has("temperature", "temp", "coolant", "overheat", "hot") -> VoiceCommand.COOLANT
@@ -113,17 +115,25 @@ object VoiceCommands {
         VoiceCommand.SPEED -> s["speed"]?.let { "You're doing ${it.roundToInt()} kilometres per hour." }
             ?: "I can't read the road speed right now."
 
+        VoiceCommand.OIL -> s["oil"]?.let { v ->
+            "Oil temperature is ${v.roundToInt()} degrees. " + when {
+                v < 70 -> "Still warming up."
+                v < 120 -> "That's normal."
+                else -> "That's very hot, so take it easy."
+            }
+        } ?: "Your engine doesn't report oil temperature through this connection."
+
         VoiceCommand.STATUS -> statusReport(s)
 
         VoiceCommand.TIME -> "It's ${SimpleDateFormat("h:mm a", Locale.US).format(Date())}."
 
         VoiceCommand.GREETING -> "At your service, $owner."
 
-        VoiceCommand.HELP -> "Ask me for a status report, engine temperature, battery, boost or speed. Say 'any faults' for an engine scan, or 'full scan' to check every module."
+        VoiceCommand.HELP -> "Ask me for a status report, engine or oil temperature, battery, boost or speed. Say 'any faults' for an engine scan, 'full scan' to check every module, or 'mark' when a warning light comes on."
 
         VoiceCommand.UNKNOWN -> "Sorry, I didn't catch that. Try 'status report' or 'any faults'."
 
-        VoiceCommand.FAULTS, VoiceCommand.CLEAR, VoiceCommand.FULL_SCAN -> ""
+        VoiceCommand.FAULTS, VoiceCommand.CLEAR, VoiceCommand.FULL_SCAN, VoiceCommand.MARK -> ""
     }
 
     fun statusReport(s: CarState): String {
@@ -138,6 +148,7 @@ object VoiceCommands {
 
         val parts = mutableListOf<String>()
         s["coolant"]?.let { parts.add("coolant ${it.roundToInt()} degrees") }
+        s["oil"]?.let { parts.add("oil ${it.roundToInt()} degrees") }
         s["battery"]?.let { parts.add("battery ${fmt(it, 1)} volts") }
         if (s.running) s["rpm"]?.let { parts.add("engine at ${it.roundToInt()} RPM") }
         val readings = if (parts.isEmpty()) "" else " " + parts.joinToString(", ").replaceFirstChar { it.uppercase() } + "."

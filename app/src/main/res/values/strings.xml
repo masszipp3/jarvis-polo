@@ -9,5 +9,8 @@
     <string name="scan_faults">ENGINE FAULTS</string>
     <string name="clear_faults">CLEAR ENGINE</string>
     <string name="log">LOG</string>
+    <string name="mark">⚑ MARK</string>
+    <string name="marks">MARKS</string>
+    <string name="all_data">ALL DATA</string>
     <string name="talk">Talk to Jarvis</string>
 </resources>

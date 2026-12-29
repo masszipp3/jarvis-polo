@@ -37,6 +37,7 @@ import com.rishaan.jarvis.obd.Pids
 import com.rishaan.jarvis.obd.VwModule
 import com.rishaan.jarvis.obd.VwScanner
 import com.rishaan.jarvis.ui.ArcReactorView
+import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -49,7 +50,7 @@ import kotlin.math.roundToInt
 
 /** Shown in shared logs so I know which build produced them. */
 private object BuildConfigInfo {
-    const val VERSION = "1.1"
+    const val VERSION = "1.2"
 }
 
 @SuppressLint("MissingPermission", "SetTextI18n")
@@ -71,12 +72,15 @@ class MainActivity : Activity(), Jarvis.Listener {
         Gauge("rpm", "RPM", "rpm", 0),
         Gauge("speed", "SPEED", "km/h", 0),
         Gauge("coolant", "COOLANT", "°C", 0),
+        Gauge("oil", "OIL TEMP", "°C", 0),
         Gauge("boost", "BOOST", "bar", 2),
         Gauge("battery", "BATTERY", "V", 1),
         Gauge("load", "LOAD", "%", 0),
+        Gauge("runtime", "ENGINE ON", "min", 1),
         Gauge("iat", "INTAKE AIR", "°C", 0),
         Gauge("rail", "FUEL RAIL", "bar", 0),
-        Gauge("maf", "AIRFLOW", "g/s", 1)
+        Gauge("maf", "AIRFLOW", "g/s", 1),
+        Gauge("egr", "EGR", "%", 0)
     )
 
     private lateinit var jarvis: Jarvis
@@ -102,6 +106,7 @@ class MainActivity : Activity(), Jarvis.Listener {
     private var afterPermission: (() -> Unit)? = null
     private var afterBtOn: (() -> Unit)? = null
 
+    private val recorder by lazy { MarkRecorder(File(filesDir, "marks.txt")) }
     private val prefs by lazy { getSharedPreferences("jarvis", MODE_PRIVATE) }
     private val btAdapter: BluetoothAdapter? by lazy {
         (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
@@ -131,6 +136,9 @@ class MainActivity : Activity(), Jarvis.Listener {
         findViewById<Button>(R.id.fullScanBtn).setOnClickListener { fullScan(speak = false) }
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scanFaults(speak = false) }
         findViewById<Button>(R.id.clearBtn).setOnClickListener { confirmClear() }
+        findViewById<Button>(R.id.markBtn).setOnClickListener { markNow() }
+        findViewById<Button>(R.id.marksBtn).setOnClickListener { showMarks() }
+        findViewById<Button>(R.id.allDataBtn).setOnClickListener { showAllData() }
 
         setStatus("Offline • tap CONNECT (long-press to choose adapter)")
         addLog("Jarvis ready. Plug in the adapter and switch the ignition ON.")
@@ -208,6 +216,7 @@ class MainActivity : Activity(), Jarvis.Listener {
         if (v == null) return false
         return when (key) {
             "coolant" -> v >= 105
+            "oil" -> v >= 130
             "battery" -> if (state.running) v < 13.0 || v > 15.0 else v < 12.0
             else -> false
         }
@@ -446,6 +455,9 @@ class MainActivity : Activity(), Jarvis.Listener {
                 }
                 pollFast(elm)
                 if (cycle % 5 == 0) pollSlow(elm)
+                recorder.addSample(state.values)
+                val saved = recorder.finishDue()
+                if (saved.isNotEmpty()) runOnUiThread { saved.forEach { reply(it, queue = true) } }
                 runOnUiThread { refreshTiles() }
                 checkAlerts()
                 cycle++
@@ -463,6 +475,8 @@ class MainActivity : Activity(), Jarvis.Listener {
                 }
             }
         } finally {
+            val saved = recorder.flush()
+            if (saved.isNotEmpty()) runOnUiThread { saved.forEach { addLog(it) } }
             connected = false
             running = false
             tasks.clear()
@@ -527,6 +541,9 @@ class MainActivity : Activity(), Jarvis.Listener {
         state.put("maf", elm.query(Pids.MAF))
         state.put("rail", elm.query(Pids.RAIL))
         state.put("battery", elm.batteryVoltage())
+        state.put("oil", elm.query(Pids.OIL))
+        state.put("runtime", elm.query(Pids.RUNTIME))
+        state.put("egr", elm.query(Pids.EGR_CMD))
         elm.readStatus()?.let { (mil, count) ->
             val was = state.mil
             state.mil = mil
@@ -770,6 +787,96 @@ class MainActivity : Activity(), Jarvis.Listener {
             .show()
     }
 
+    // ------------------------------------------------------------------ MARK recorder & all data
+
+    private fun markNow() {
+        if (!connected) {
+            toast("Connect to the car first, so Jarvis can record.")
+            return
+        }
+        recorder.mark()
+        reply("Marked. Recording the next 30 seconds.")
+    }
+
+    private fun showMarks() {
+        val text = recorder.readSummaries()
+        if (text.isEmpty()) {
+            dialog(
+                "Marks",
+                "No marks yet.\n\nWhen the oil light (or any warning) comes on, tap ⚑ MARK or say \"Jarvis, mark\". " +
+                    "Jarvis saves the 60 seconds before and 30 seconds after, so we can see what the car was doing."
+            )
+            return
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Marks (${recorder.count()})")
+            .setMessage(text)
+            .setPositiveButton("OK", null)
+            .setNeutralButton("Share") { _, _ -> shareText("Jarvis marks", recorder.readAll()) }
+            .setNegativeButton("Delete all") { _, _ ->
+                AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Delete all marks?")
+                    .setMessage("Share them first if you want to keep them.")
+                    .setPositiveButton("Delete") { _, _ ->
+                        recorder.clear()
+                        toast("Marks deleted.")
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .show()
+    }
+
+    private fun showAllData() {
+        if (!connected) {
+            toast("Connect to the car first.")
+            return
+        }
+        addLog("Reading all live data…")
+        tasks.add { elm ->
+            val lines = ArrayList<String>()
+            var missing = 0
+            elm.batteryVoltage()?.let { lines.add("Battery (at OBD port): ${VoiceCommands.fmt(it, 1)} V") }
+            for (p in Pids.ALL) {
+                if (elm.supportListKnown && !elm.isSupported(p.pid)) {
+                    missing++
+                    continue
+                }
+                val v = elm.query(p)
+                if (v == null) {
+                    missing++
+                    continue
+                }
+                val unit = if (p.unit.isEmpty()) "" else " " + p.unit
+                lines.add("${p.name}: ${VoiceCommands.fmt(v, p.decimals)}$unit")
+            }
+            runOnUiThread {
+                val msg = lines.joinToString("\n") +
+                    "\n\n$missing other standard readings aren't reported by your engine."
+                AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("All live data")
+                    .setMessage(msg)
+                    .setPositiveButton("OK", null)
+                    .setNeutralButton("Refresh") { _, _ -> showAllData() }
+                    .setNegativeButton("Share") { _, _ -> shareText("Jarvis live data", msg) }
+                    .show()
+            }
+        }
+    }
+
+    private fun shareText(subject: String, text: String) {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, text.takeLast(300_000))
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Share"))
+        } catch (e: ActivityNotFoundException) {
+            toast("No app available to share with.")
+        }
+    }
+
     // ------------------------------------------------------------------ voice
 
     private fun listen() {
@@ -795,6 +902,7 @@ class MainActivity : Activity(), Jarvis.Listener {
             return
         }
         when (cmd) {
+            VoiceCommand.MARK -> markNow()
             VoiceCommand.FULL_SCAN -> {
                 reply("Starting a full scan of every module. This takes about a minute.")
                 fullScan(speak = true)

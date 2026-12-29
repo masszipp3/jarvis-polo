@@ -114,6 +114,45 @@
                 android:textColor="@color/amber" />
         </LinearLayout>
 
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/markBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/button_bg"
+                android:stateListAnimator="@null"
+                android:text="@string/mark"
+                android:textColor="@color/amber" />
+
+            <Button
+                android:id="@+id/marksBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/button_bg"
+                android:stateListAnimator="@null"
+                android:text="@string/marks"
+                android:textColor="@color/cyan" />
+
+            <Button
+                android:id="@+id/allDataBtn"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/button_bg"
+                android:stateListAnimator="@null"
+                android:text="@string/all_data"
+                android:textColor="@color/cyan" />
+        </LinearLayout>
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
