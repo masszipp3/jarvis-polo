@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="title">J.A.R.V.I.S.</string>
+    <string name="subtitle">POLO GT TDI • DIAGNOSTIC SYSTEM</string>
+    <string name="tap_core">TAP THE CORE TO TALK</string>
+    <string name="connect">CONNECT</string>
+    <string name="full_scan">FULL VW SCAN • ALL MODULES</string>
+    <string name="scan_faults">ENGINE FAULTS</string>
+    <string name="clear_faults">CLEAR ENGINE</string>
+    <string name="log">LOG</string>
+    <string name="talk">Talk to Jarvis</string>
+</resources>
