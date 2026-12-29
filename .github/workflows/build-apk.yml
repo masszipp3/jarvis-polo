@@ -2,7 +2,11 @@ name: Build Jarvis APK
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -26,3 +30,17 @@ jobs:
         with:
           name: Jarvis-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # Also publish the APK on the "apk" branch, so it can be downloaded with a plain link:
+      # https://github.com/<owner>/jarvis-polo/raw/apk/Jarvis.apk
+      - name: Publish APK to the apk branch
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/Jarvis.apk
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan apk
+          git rm -rf --cached . -q
+          cp /tmp/Jarvis.apk Jarvis.apk
+          git add -f Jarvis.apk
+          git commit -q -m "Jarvis APK built from ${GITHUB_SHA::7}"
+          git push -f origin apk
