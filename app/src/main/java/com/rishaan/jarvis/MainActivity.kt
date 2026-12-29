@@ -47,6 +47,11 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+/** Shown in shared logs so I know which build produced them. */
+private object BuildConfigInfo {
+    const val VERSION = "1.1"
+}
+
 @SuppressLint("MissingPermission", "SetTextI18n")
 class MainActivity : Activity(), Jarvis.Listener {
 
@@ -93,6 +98,7 @@ class MainActivity : Activity(), Jarvis.Listener {
     @Volatile private var transport: ObdTransport? = null
 
     private var onlineText = ""
+    private var lastScanLog = ""
     private var afterPermission: (() -> Unit)? = null
     private var afterBtOn: (() -> Unit)? = null
 
@@ -638,16 +644,20 @@ class MainActivity : Activity(), Jarvis.Listener {
         }
         addLog("Full VW scan started (${VwScanner.MODULES.size} modules). Keep the ignition ON.")
         tasks.add { elm ->
+            elm.startLog()
             val results = try {
                 VwScanner(elm).scanAll { i, total, m -> status("Scanning ${m.label} (${i + 1}/$total)…") }
             } catch (e: ModuleException) {
+                lastScanLog = elm.stopLog()
                 runOnUiThread {
                     setStatus(onlineText)
                     reply(e.message ?: "A full scan isn't possible on this car.")
                 }
                 return@add
             }
+            val log = elm.stopLog()
             runOnUiThread {
+                lastScanLog = log
                 setStatus(onlineText)
                 val found = results.filter { it.found }
                 addLog("Full scan: ${found.size} modules found, ${found.sumOf { it.faults.size }} faults")
@@ -661,8 +671,11 @@ class MainActivity : Activity(), Jarvis.Listener {
         val found = results.filter { it.found }
         val missing = results.filter { !it.found }
         val faulty = found.filter { it.faults.isNotEmpty() }
+        val unread = found.count { it.error != null }
         val sb = StringBuilder()
-        sb.append("${found.size} modules found • ${found.sumOf { it.faults.size }} faults\n\n")
+        sb.append("${found.size} modules found • ${found.sumOf { it.faults.size }} faults")
+        if (unread > 0) sb.append(" • $unread couldn't be read")
+        sb.append("\n\n")
         for (r in found) {
             sb.append(r.module.label.uppercase(Locale.ROOT))
             if (r.faults.isEmpty() && r.error == null) sb.append("   ✔ OK")
@@ -683,7 +696,29 @@ class MainActivity : Activity(), Jarvis.Listener {
         if (faulty.isNotEmpty()) {
             builder.setNeutralButton("Clear module faults") { _, _ -> confirmClearModules(faulty) }
         }
+        builder.setNegativeButton("Share log") { _, _ -> shareScanLog(sb.toString()) }
         builder.show()
+    }
+
+    /** Sends the scan report and the raw adapter conversation to another app (WhatsApp, Claude, email...). */
+    private fun shareScanLog(report: String) {
+        val text = buildString {
+            append("JARVIS full VW scan log\n")
+            append("App ${BuildConfigInfo.VERSION}\n\n")
+            append(report.trim())
+            append("\n\n--- adapter conversation ---\n")
+            append(lastScanLog.takeLast(200_000))
+        }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Jarvis scan log")
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        try {
+            startActivity(Intent.createChooser(send, "Share scan log"))
+        } catch (e: ActivityNotFoundException) {
+            toast("No app available to share with.")
+        }
     }
 
     private fun spokenModuleSummary(results: List<ModuleResult>): String {
@@ -692,6 +727,11 @@ class MainActivity : Activity(), Jarvis.Listener {
             return "I couldn't reach the VW modules. Make sure the ignition is on and try the full scan again."
         }
         val faulty = found.filter { it.faults.isNotEmpty() }
+        val unread = found.filter { it.error != null }
+        if (faulty.isEmpty() && unread.isNotEmpty()) {
+            return "Full scan complete. I found ${found.size} modules, but couldn't read the faults in " +
+                unread.joinToString(", ") { it.module.name } + ". Try the scan again."
+        }
         if (faulty.isEmpty()) {
             return "Full scan complete. ${found.size} modules checked and no faults stored. All systems nominal."
         }

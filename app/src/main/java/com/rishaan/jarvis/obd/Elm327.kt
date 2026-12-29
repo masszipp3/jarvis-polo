@@ -14,6 +14,27 @@ class Elm327(private val t: ObdTransport) {
         private set
 
     private val supported = HashSet<Int>()
+    private val log = ArrayDeque<String>()
+    private var logging = false
+
+    /** Starts recording every command and reply (used to debug the VW module scan). */
+    fun startLog() {
+        log.clear()
+        logging = true
+        log.addLast("Adapter: $version  Protocol: ${protocolName()} ($protocolCode)")
+    }
+
+    /** Stops recording and returns the log text. */
+    fun stopLog(): String {
+        logging = false
+        return log.joinToString("\n")
+    }
+
+    private fun record(line: String) {
+        if (!logging) return
+        log.addLast(line)
+        while (log.size > 4000) log.removeFirst()
+    }
     private var supportKnown = false
     private var timeouts = 0
 
@@ -21,14 +42,16 @@ class Elm327(private val t: ObdTransport) {
     fun send(cmd: String, timeoutMs: Long = 2500): String {
         t.clearInput()
         t.write(cmd + "\r")
+        record("> $cmd")
         val raw = try {
             t.readUntilPrompt(timeoutMs).also { timeouts = 0 }
         } catch (e: ObdTimeoutException) {
+            record("< (timeout) ${e.partial.trim()}")
             timeouts++
             if (timeouts >= 4) throw IOException("The adapter stopped responding")
             return ""
         }
-        return clean(raw, cmd)
+        return clean(raw, cmd).also { record("< " + it.replace("\n", " | ")) }
     }
 
     private fun clean(raw: String, cmd: String): String {
@@ -59,6 +82,7 @@ class Elm327(private val t: ObdTransport) {
             // fine
         }
         return clean(heard, "ATMA").lines().filter { it != "STOPPED" }.joinToString("\n")
+            .also { record("> ATMA ${ms}ms\n< " + it.replace("\n", " | ")) }
     }
 
     /** Puts the adapter back into normal OBD-II mode after a VW module scan. */

@@ -172,7 +172,7 @@ class VwScanner(private val elm: Elm327) {
         val req = m.udsRequestId ?: return
         val resp = m.udsResponseId ?: return
         elm.send("ATCAF1")
-        elm.send("ATST32") // 200 ms
+        elm.send("ATSTFF") // about 1 s: VW modules can be slow to answer
         elm.send(String.format(Locale.US, "ATSH%03X", req))
         elm.send(String.format(Locale.US, "ATCRA%03X", resp))
         elm.send(String.format(Locale.US, "ATFCSH%03X", req))
@@ -180,16 +180,25 @@ class VwScanner(private val elm: Elm327) {
         elm.send("ATFCSM1")
     }
 
-    private fun udsRequest(hexCmd: String, timeoutMs: Long = 3000): IntArray? {
-        var r = elm.send(hexCmd, timeoutMs)
-        var tries = 0
-        // 7F xx 78 = "response pending": the module needs more time
-        while (r.lines().any { it.startsWith("7F") && it.length >= 6 && it.substring(4, 6) == "78" } && tries < 4) {
-            val more = elm.monitor(1500)
-            if (more.isNotEmpty()) r = more
-            tries++
+    /** "7F xx 78" = response pending: the module is busy and will answer shortly. */
+    private fun isPending(line: String) =
+        line.startsWith("7F") && line.length >= 6 && line.substring(4, 6) == "78"
+
+    /**
+     * Sends a UDS request. The adapter's timeout is about 1 s (ATSTFF) and it keeps listening after a
+     * "response pending", so the real answer normally arrives in the same reply. If only "pending" came
+     * back, ask again (fault-code reads are harmless to repeat).
+     */
+    private fun udsRequest(hexCmd: String, timeoutMs: Long = 8000): IntArray? {
+        repeat(3) {
+            val r = elm.send(hexCmd, timeoutMs)
+            val lines = r.lines().filter { it.isNotEmpty() }
+            val real = lines.filter { !isPending(it) }
+            if (real.isNotEmpty() && real.none { it.contains("NODATA") }) return isoTpPayload(real.joinToString("\n"))
+            if (lines.none { isPending(it) }) return null // nobody there
+            Thread.sleep(400)
         }
-        return isoTpPayload(r)
+        throw ModuleException("Module stayed busy (response pending). Try the scan again.")
     }
 
     private fun scanUds(m: VwModule): ModuleResult? {
@@ -200,7 +209,11 @@ class VwScanner(private val elm: Elm327) {
 
         val faults = ArrayList<ModuleFault>()
         var error: String? = null
-        val r = udsRequest("19020D", 5000) // confirmed + pending + failing now
+        val r = try {
+            udsRequest("19020D") // confirmed + pending + failing now
+        } catch (e: ModuleException) {
+            return ModuleResult(m, true, "UDS", part, emptyList(), e.message)
+        }
         when {
             r == null -> error = "No answer to the fault-code request. Try scanning again."
             r.isNotEmpty() && r[0] == 0x59 -> {
@@ -234,7 +247,7 @@ class VwScanner(private val elm: Elm327) {
 
     private fun clearUds(m: VwModule): Boolean {
         setupUds(m)
-        val r = udsRequest("14FFFFFF", 6000)
+        val r = udsRequest("14FFFFFF")
         return r != null && r.isNotEmpty() && r[0] == 0x54
     }
 
